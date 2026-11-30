@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">SRM ESPORTS</string>
+    <string name="season_eyebrow">Free Fire · Season 1</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_tournaments">Tournaments</string>
+    <string name="nav_teams">Teams</string>
+    <string name="nav_leaderboard">Ranks</string>
+    <string name="nav_announcements">News</string>
+    <string name="action_login">Log in</string>
+    <string name="action_register">Register</string>
+    <string name="action_logout">Log out</string>
+    <string name="action_admin">Admin</string>
+    <string name="action_create_team">Create team</string>
+    <string name="action_join_team">Join with code</string>
+    <string name="footer_tagline">© 2026 SRM ESPORTS. Compete. Conquer. Repeat.</string>
+</resources>
