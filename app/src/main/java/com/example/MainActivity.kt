@@ -27,7 +27,9 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.EmojiEvents
 import androidx.compose.material.icons.outlined.Groups
@@ -56,7 +58,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -72,8 +76,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
-import com.example.data.ActionResult
-import com.example.data.PlayerRole
+import com.example.preview.DebugPreviewPortal
 import com.example.ui.SrmViewModel
 import com.example.ui.components.SrmLogo
 import com.example.ui.navigation.AppRoute
@@ -82,10 +85,12 @@ import com.example.ui.screens.AnnouncementsScreen
 import com.example.ui.screens.CreateTeamScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.JoinTeamScreen
+import com.example.ui.screens.JoinedMatchesScreen
 import com.example.ui.screens.LeaderboardScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.MatchRoomScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.PublicProfileScreen
 import com.example.ui.screens.RegisterScreen
 import com.example.ui.screens.TeamsScreen
 import com.example.ui.screens.TournamentDetailScreen
@@ -136,10 +141,12 @@ fun SrmEsportsRoot(
     viewModel: SrmViewModel = viewModel(factory = SrmViewModel.Factory)
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val snackbarHostState = remember { SnackbarHostState() }
+    var debugPreviewOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.messages.collect { msg ->
@@ -161,7 +168,8 @@ fun SrmEsportsRoot(
         }
     }
 
-    val user = state.currentUser
+    val userId = state.currentUserId
+    val userProfile = state.currentProfile
 
     BoxWithConstraints(
         modifier = Modifier
@@ -207,7 +215,24 @@ fun SrmEsportsRoot(
                                 SrmLogo(onClick = { navigateTopLevel(AppRoute.Home) })
                             },
                             actions = {
-                                if (user?.role == PlayerRole.ADMIN) {
+                                if (BuildConfig.DEBUG) {
+                                    DebugPreviewPortal.TopBarButton(
+                                        onClick = { debugPreviewOpen = true }
+                                    )
+                                }
+                                if (state.isConfigured) {
+                                    IconButton(
+                                        onClick = { viewModel.refresh() },
+                                        modifier = Modifier.testTag("topbar_refresh_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Refresh,
+                                            contentDescription = "Refresh data",
+                                            tint = SrmMutedText
+                                        )
+                                    }
+                                }
+                                if (state.isAdmin) {
                                     TextButton(
                                         onClick = { navController.navigate(AppRoute.Admin) },
                                         modifier = Modifier.testTag("topbar_admin_button")
@@ -226,7 +251,17 @@ fun SrmEsportsRoot(
                                         )
                                     }
                                 }
-                                if (user != null) {
+                                if (userId != null) {
+                                    IconButton(
+                                        onClick = { navController.navigate(AppRoute.JoinedMatches) },
+                                        modifier = Modifier.testTag("topbar_joined_matches_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.SportsEsports,
+                                            contentDescription = "Joined Matches",
+                                            tint = SrmPrimary
+                                        )
+                                    }
                                     Surface(
                                         color = SrmSurfaceVariant,
                                         shape = RoundedCornerShape(6.dp),
@@ -247,7 +282,7 @@ fun SrmEsportsRoot(
                                             )
                                             Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = user.ign,
+                                                text = userProfile?.ign ?: userProfile?.username ?: "PROFILE",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = MaterialTheme.colorScheme.onBackground
                                             )
@@ -362,27 +397,38 @@ fun SrmEsportsRoot(
                     composable<AppRoute.Home> {
                         HomeScreen(
                             state = state,
+                            onRetrySync = { viewModel.refresh() },
                             onNavigateToTournaments = { navigateTopLevel(AppRoute.Tournaments) },
                             onNavigateToTournament = { id -> navController.navigate(AppRoute.TournamentDetail(id)) },
+                            onNavigateToJoinedMatches = { navController.navigate(AppRoute.JoinedMatches) },
                             onNavigateToCreateTeam = { navController.navigate(AppRoute.CreateTeam) },
                             onNavigateToLeaderboard = { navigateTopLevel(AppRoute.Leaderboard) },
                             onNavigateToAnnouncements = { navigateTopLevel(AppRoute.Announcements) },
-                            onBannerCta = { ctaTo ->
-                                when {
-                                    ctaTo.contains("teams/create") -> navController.navigate(AppRoute.CreateTeam)
-                                    ctaTo.contains("teams") -> navigateTopLevel(AppRoute.Teams)
-                                    ctaTo.contains("leaderboard") -> navigateTopLevel(AppRoute.Leaderboard)
-                                    ctaTo.contains("announcements") -> navigateTopLevel(AppRoute.Announcements)
-                                    else -> navigateTopLevel(AppRoute.Tournaments)
-                                }
-                            }
+                            onNavigateToPublicProfile = { pid -> navController.navigate(AppRoute.PublicProfile(pid)) }
                         )
                     }
 
                     composable<AppRoute.Tournaments> {
                         TournamentsScreen(
                             state = state,
-                            onSelectTournament = { id -> navController.navigate(AppRoute.TournamentDetail(id)) }
+                            onSelectTournament = { id -> navController.navigate(AppRoute.TournamentDetail(id)) },
+                            onNavigateToJoinedMatches = { navController.navigate(AppRoute.JoinedMatches) }
+                        )
+                    }
+
+                    composable<AppRoute.JoinedMatches> {
+                        JoinedMatchesScreen(
+                            state = state,
+                            isBusy = isBusy,
+                            onShowError = { msg -> viewModel.showMessage(msg, isError = true) },
+                            onSubmitResult = { matchId, placement, kills, proofBytes, onSuccess ->
+                                viewModel.submitPlayerResult(matchId, placement, kills, proofBytes, onSuccess)
+                            },
+                            onOpenMatchRoom = { matchId -> navController.navigate(AppRoute.MatchRoom(matchId)) },
+                            onOpenTournament = { id -> navController.navigate(AppRoute.TournamentDetail(id)) },
+                            onBrowseTournaments = { navigateTopLevel(AppRoute.Tournaments) },
+                            onNavigateToLogin = { navController.navigate(AppRoute.Login) },
+                            onResolveProofUrl = { ref, forceRefresh -> viewModel.resolveProofSignedUrl(ref, forceRefresh) }
                         )
                     }
 
@@ -393,7 +439,8 @@ fun SrmEsportsRoot(
                             state = state,
                             onBackToTournaments = { navigateTopLevel(AppRoute.Tournaments) },
                             onRegisterClick = { id -> navController.navigate(AppRoute.TournamentRegister(id)) },
-                            onMatchRoomClick = { id -> navController.navigate(AppRoute.MatchRoom(id)) }
+                            onMatchRoomClick = { matchId -> navController.navigate(AppRoute.MatchRoom(matchId)) },
+                            onPlayerClick = { pid -> navController.navigate(AppRoute.PublicProfile(pid)) }
                         )
                     }
 
@@ -402,9 +449,9 @@ fun SrmEsportsRoot(
                         TournamentRegisterScreen(
                             tournamentId = route.id,
                             state = state,
+                            isBusy = isBusy,
                             onConfirmRegister = { id ->
-                                val res = viewModel.registerTeamForTournament(id)
-                                if (res is ActionResult.Success) {
+                                viewModel.registerForTournament(id) {
                                     navController.popBackStack()
                                 }
                             },
@@ -417,8 +464,9 @@ fun SrmEsportsRoot(
                     composable<AppRoute.MatchRoom> { entry ->
                         val route = entry.toRoute<AppRoute.MatchRoom>()
                         MatchRoomScreen(
-                            tournamentId = route.id,
+                            matchId = route.matchId,
                             state = state,
+                            fetchRoom = { id -> viewModel.fetchMatchRoom(id) },
                             onCopied = { msg -> viewModel.showMessage(msg) },
                             onNavigateToTournament = { id -> navController.navigate(AppRoute.TournamentDetail(id)) },
                             onNavigateToLogin = { navController.navigate(AppRoute.Login) }
@@ -429,16 +477,17 @@ fun SrmEsportsRoot(
                         TeamsScreen(
                             state = state,
                             onCreateTeamClick = { navController.navigate(AppRoute.CreateTeam) },
-                            onJoinTeamClick = { navController.navigate(AppRoute.JoinTeam) }
+                            onJoinTeamClick = { navController.navigate(AppRoute.JoinTeam) },
+                            onPlayerClick = { pid -> navController.navigate(AppRoute.PublicProfile(pid)) }
                         )
                     }
 
                     composable<AppRoute.CreateTeam> {
                         CreateTeamScreen(
                             state = state,
-                            onCreateTeam = { name, tag ->
-                                val res = viewModel.createTeam(name, tag)
-                                if (res is ActionResult.Success) {
+                            isBusy = isBusy,
+                            onCreateTeam = { name, tag, desc ->
+                                viewModel.createTeam(name, tag, desc) {
                                     navController.navigate(AppRoute.Profile) {
                                         popUpTo(AppRoute.CreateTeam) { inclusive = true }
                                     }
@@ -452,9 +501,9 @@ fun SrmEsportsRoot(
                     composable<AppRoute.JoinTeam> {
                         JoinTeamScreen(
                             state = state,
-                            onJoinTeam = { code ->
-                                val res = viewModel.joinTeam(code)
-                                if (res is ActionResult.Success) {
+                            isBusy = isBusy,
+                            onJoinTeam = { teamId ->
+                                viewModel.joinTeam(teamId) {
                                     navController.navigate(AppRoute.Profile) {
                                         popUpTo(AppRoute.JoinTeam) { inclusive = true }
                                     }
@@ -466,7 +515,10 @@ fun SrmEsportsRoot(
                     }
 
                     composable<AppRoute.Leaderboard> {
-                        LeaderboardScreen(state = state)
+                        LeaderboardScreen(
+                            state = state,
+                            onPlayerClick = { pid -> navController.navigate(AppRoute.PublicProfile(pid)) }
+                        )
                     }
 
                     composable<AppRoute.Announcements> {
@@ -475,10 +527,10 @@ fun SrmEsportsRoot(
 
                     composable<AppRoute.Login> {
                         LoginScreen(
+                            isBusy = isBusy,
                             onLogin = { email, password ->
-                                val res = viewModel.login(email, password)
-                                if (res is ActionResult.Success) {
-                                    val target = if (res.navigateTo == "admin") AppRoute.Admin else AppRoute.Profile
+                                viewModel.login(email, password) { dest ->
+                                    val target = if (dest == "admin") AppRoute.Admin else AppRoute.Profile
                                     navController.navigate(target) {
                                         popUpTo(AppRoute.Login) { inclusive = true }
                                     }
@@ -490,10 +542,14 @@ fun SrmEsportsRoot(
 
                     composable<AppRoute.Register> {
                         RegisterScreen(
-                            onRegister = { name, email, password, ign, uid ->
-                                val res = viewModel.registerPlayer(name, email, password, ign, uid)
-                                if (res is ActionResult.Success) {
-                                    navController.navigate(AppRoute.Profile) {
+                            isBusy = isBusy,
+                            onShowError = { msg -> viewModel.showMessage(msg, isError = true) },
+                            onRegister = { fullName, email, password, username, ign, ffUid, mobile, gameplayRole, bio, avatarBytes ->
+                                viewModel.registerPlayer(
+                                    fullName, email, password, username, ign, ffUid, mobile, gameplayRole, bio, avatarBytes
+                                ) { dest ->
+                                    val target = if (dest == "login") AppRoute.Login else AppRoute.Profile
+                                    navController.navigate(target) {
                                         popUpTo(AppRoute.Register) { inclusive = true }
                                     }
                                 }
@@ -505,27 +561,51 @@ fun SrmEsportsRoot(
                     composable<AppRoute.Profile> {
                         ProfileScreen(
                             state = state,
-                            onSaveProfile = { ign, uid -> viewModel.updateProfile(ign, uid) },
+                            isBusy = isBusy,
+                            onShowError = { msg -> viewModel.showMessage(msg, isError = true) },
+                            onShowMessage = { msg -> viewModel.showMessage(msg) },
+                            onUploadAvatar = { bytes -> viewModel.uploadMyAvatar(bytes) },
+                            onSaveProfile = { uname, ign, uid, gameplayRole, bio ->
+                                viewModel.updateProfile(uname, ign, uid, gameplayRole, bio)
+                            },
                             onLeaveTeam = { viewModel.leaveTeam() },
                             onLogout = {
-                                viewModel.logout()
-                                navigateTopLevel(AppRoute.Home)
+                                viewModel.logout { navigateTopLevel(AppRoute.Home) }
                             },
                             onNavigateToLogin = { navController.navigate(AppRoute.Login) },
                             onNavigateToCreateTeam = { navController.navigate(AppRoute.CreateTeam) },
-                            onNavigateToJoinTeam = { navController.navigate(AppRoute.JoinTeam) }
+                            onNavigateToJoinTeam = { navController.navigate(AppRoute.JoinTeam) },
+                            onNavigateToJoinedMatches = { navController.navigate(AppRoute.JoinedMatches) },
+                            onPlayerClick = { pid -> navController.navigate(AppRoute.PublicProfile(pid)) }
+                        )
+                    }
+
+                    composable<AppRoute.PublicProfile> { entry ->
+                        val route = entry.toRoute<AppRoute.PublicProfile>()
+                        PublicProfileScreen(
+                            playerId = route.playerId,
+                            state = state,
+                            onShowMessage = { msg -> viewModel.showMessage(msg) }
                         )
                     }
 
                     composable<AppRoute.Admin> {
                         AdminScreen(
                             state = state,
+                            isBusy = isBusy,
                             viewModel = viewModel,
                             onNavigateToLogin = { navController.navigate(AppRoute.Login) }
                         )
                     }
                 }
             }
+        }
+
+        if (BuildConfig.DEBUG) {
+            DebugPreviewPortal.Host(
+                isOpen = debugPreviewOpen,
+                onClose = { debugPreviewOpen = false }
+            )
         }
     }
 }

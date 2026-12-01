@@ -1,7 +1,28 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+fun readEnvConfig(): Properties {
+    val props = Properties()
+    val envFile = rootProject.file(".env")
+    if (envFile.exists()) {
+        envFile.inputStream().use { props.load(it) }
+    }
+    return props
+}
+
+val envProps = readEnvConfig()
+
+fun configValue(key: String, default: String = ""): String {
+    val raw = envProps.getProperty(key)
+        ?: System.getenv(key)
+        ?: (project.findProperty(key) as? String)
+        ?: default
+    return raw.trim().replace("\"", "\\\"")
 }
 
 android {
@@ -16,6 +37,18 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "SUPABASE_URL", "\"${configValue("SUPABASE_URL")}\"")
+        buildConfigField(
+            "String",
+            "SUPABASE_ANON_KEY",
+            "\"${configValue("SUPABASE_ANON_KEY").ifEmpty { configValue("SUPABASE_PUBLISHABLE_KEY") }}\""
+        )
+        buildConfigField(
+            "String",
+            "SUPABASE_STORAGE_BUCKET",
+            "\"${configValue("SUPABASE_STORAGE_BUCKET", "avatars")}\""
+        )
     }
 
     signingConfigs {
@@ -54,6 +87,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -72,6 +106,12 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.coil.compose)
+
+    implementation(platform(libs.supabase.bom))
+    implementation(libs.supabase.auth)
+    implementation(libs.supabase.postgrest)
+    implementation(libs.supabase.storage)
+    implementation(libs.ktor.client.okhttp)
 
     debugImplementation(libs.androidx.ui.tooling)
 

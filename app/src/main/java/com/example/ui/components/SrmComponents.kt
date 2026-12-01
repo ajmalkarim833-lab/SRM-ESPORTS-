@@ -28,10 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -70,9 +71,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.Formatters
-import com.example.data.SeedData
-import com.example.data.Tournament
-import com.example.data.TournamentStatus
+import com.example.data.TournamentRow
 import com.example.ui.theme.ChamferedShape
 import com.example.ui.theme.OrbitronFontFamily
 import com.example.ui.theme.SrmBackground
@@ -86,29 +85,26 @@ import com.example.ui.theme.SrmSurfaceVariant
 
 @Composable
 fun BannerImage(
-    image: String,
+    imageUrl: String?,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    alpha: Float = 1f
+    alpha: Float = 1f,
+    useArenaFallback: Boolean = false
 ) {
-    when (image) {
-        SeedData.ASSET_HERO -> Image(
-            painter = painterResource(R.drawable.img_hero_battle),
+    val fallbackRes = if (useArenaFallback) R.drawable.img_arena_stage else R.drawable.img_hero_battle
+    if (imageUrl.isNullOrBlank()) {
+        Image(
+            painter = painterResource(fallbackRes),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = modifier.alpha(alpha)
         )
-        SeedData.ASSET_ARENA -> Image(
-            painter = painterResource(R.drawable.img_arena_stage),
+    } else {
+        AsyncImage(
+            model = imageUrl,
             contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.alpha(alpha)
-        )
-        else -> AsyncImage(
-            model = image,
-            contentDescription = contentDescription,
-            placeholder = painterResource(R.drawable.img_hero_battle),
-            error = painterResource(R.drawable.img_hero_battle),
+            placeholder = painterResource(fallbackRes),
+            error = painterResource(fallbackRes),
             contentScale = ContentScale.Crop,
             modifier = modifier.alpha(alpha)
         )
@@ -202,9 +198,10 @@ fun SrmPageHeader(
 
 @Composable
 fun StatusBadge(
-    status: TournamentStatus,
+    status: String?,
     modifier: Modifier = Modifier
 ) {
+    val normalized = status?.trim()?.lowercase() ?: "upcoming"
     val infiniteTransition = rememberInfiniteTransition(label = "live_pulse")
     val pulseAlpha by infiniteTransition.animateFloat(
         initialValue = 1f,
@@ -216,14 +213,14 @@ fun StatusBadge(
         label = "pulse_alpha"
     )
 
-    when (status) {
-        TournamentStatus.LIVE -> Surface(
+    when (normalized) {
+        "live", "ongoing", "active" -> Surface(
             color = SrmPrimary,
             shape = RoundedCornerShape(4.dp),
             modifier = modifier
         ) {
             Text(
-                text = "● LIVE",
+                text = "● ${normalized.uppercase()}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimary,
                 fontWeight = FontWeight.Bold,
@@ -232,29 +229,29 @@ fun StatusBadge(
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
-        TournamentStatus.UPCOMING -> Surface(
-            color = SrmSurfaceVariant,
-            shape = RoundedCornerShape(4.dp),
-            modifier = modifier
-        ) {
-            Text(
-                text = "UPCOMING",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
-        }
-        TournamentStatus.COMPLETED -> Surface(
+        "completed", "finished", "ended" -> Surface(
             color = Color.Transparent,
             shape = RoundedCornerShape(4.dp),
             border = BorderStroke(1.dp, SrmInputBorder),
             modifier = modifier
         ) {
             Text(
-                text = "COMPLETED",
+                text = normalized.uppercase(),
                 style = MaterialTheme.typography.labelSmall,
                 color = SrmMutedText,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+        else -> Surface(
+            color = SrmSurfaceVariant,
+            shape = RoundedCornerShape(4.dp),
+            modifier = modifier
+        ) {
+            Text(
+                text = normalized.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
@@ -306,10 +303,12 @@ fun SrmOutlinedButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     testTag: String? = null
 ) {
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         shape = RoundedCornerShape(6.dp),
         border = BorderStroke(1.dp, SrmInputBorder),
         colors = ButtonDefaults.outlinedButtonColors(
@@ -390,12 +389,14 @@ fun SrmTextField(
 
 @Composable
 fun TournamentCard(
-    tournament: Tournament,
+    tournament: TournamentRow,
+    registeredCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val progress = if (tournament.slots > 0) {
-        (tournament.teamIds.size.toFloat() / tournament.slots.toFloat()).coerceIn(0f, 1f)
+    val totalSlots = tournament.totalSlots ?: 0
+    val progress = if (totalSlots > 0) {
+        (registeredCount.toFloat() / totalSlots.toFloat()).coerceIn(0f, 1f)
     } else 0f
     val shape = ChamferedShape(12.dp)
 
@@ -416,9 +417,10 @@ fun TournamentCard(
                     .aspectRatio(16f / 8f)
             ) {
                 BannerImage(
-                    image = SeedData.ASSET_ARENA,
+                    imageUrl = tournament.bannerUrl,
                     contentDescription = "${tournament.name} banner",
-                    alpha = 0.72f,
+                    alpha = 0.78f,
+                    useArenaFallback = true,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -448,7 +450,7 @@ fun TournamentCard(
                         .padding(12.dp)
                 ) {
                     Text(
-                        text = tournament.mode.label.uppercase(),
+                        text = tournament.mode.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onBackground,
                         fontWeight = FontWeight.Bold,
@@ -475,37 +477,37 @@ fun TournamentCard(
                 ) {
                     Column {
                         Text(
-                            text = "PRIZE",
+                            text = "MODE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SrmMutedText
+                        )
+                        Text(
+                            text = tournament.mode.uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = SrmPrimary
+                        )
+                    }
+
+                    Column {
+                        Text(
+                            text = "MAP",
                             style = MaterialTheme.typography.labelSmall,
                             color = SrmMutedText
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Filled.EmojiEvents,
+                                imageVector = Icons.Filled.Map,
                                 contentDescription = null,
-                                tint = SrmPrimary,
+                                tint = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = Formatters.formatINR(tournament.prizePool),
+                                text = tournament.map ?: "Bermuda",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = SrmPrimary
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         }
-                    }
-
-                    Column {
-                        Text(
-                            text = "ENTRY",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SrmMutedText
-                        )
-                        Text(
-                            text = Formatters.formatINR(tournament.entryFee),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
                     }
 
                     Column {
@@ -523,7 +525,7 @@ fun TournamentCard(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "${tournament.teamIds.size}/${tournament.slots}",
+                                text = if (totalSlots > 0) "$registeredCount/$totalSlots" else "$registeredCount",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
@@ -531,7 +533,6 @@ fun TournamentCard(
                     }
                 }
 
-                // Slot fill bar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -556,11 +557,62 @@ fun TournamentCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "${Formatters.formatDate(tournament.date)} · ${tournament.map}",
+                        text = Formatters.formatDate(tournament.startTime),
                         style = MaterialTheme.typography.bodyMedium,
                         color = SrmMutedText
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun SupabaseStatusNotice(
+    missingConfig: List<String>,
+    errorMessage: String?,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    if (missingConfig.isEmpty() && errorMessage.isNullOrBlank()) return
+    Surface(
+        color = Color(0xFF2B1212),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, SrmPrimary.copy(alpha = 0.6f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.WarningAmber,
+                contentDescription = "Configuration warning",
+                tint = SrmPrimary
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (missingConfig.isNotEmpty()) {
+                        "SUPABASE CREDENTIALS REQUIRED"
+                    } else {
+                        "SUPABASE CONNECTION NOTICE"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = if (missingConfig.isNotEmpty()) {
+                        "Configure ${missingConfig.joinToString(" and ")} to connect to your live database."
+                    } else {
+                        errorMessage ?: ""
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SrmMutedText
+                )
+            }
+            if (onRetry != null && missingConfig.isEmpty()) {
+                SrmOutlinedButton(text = "Retry", onClick = onRetry)
             }
         }
     }

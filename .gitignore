@@ -30,3 +30,10 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Environment & Android build outputs
+.env
+.gradle/
+build/
+app/build/
+

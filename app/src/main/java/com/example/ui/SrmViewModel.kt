@@ -2,17 +2,23 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.SrmEsportsApp
 import com.example.data.ActionResult
+import com.example.data.BadgeRuleRow
+import com.example.data.BadgeType
+import com.example.data.MatchRoomRow
 import com.example.data.SrmState
 import com.example.data.SrmStore
-import com.example.data.TournamentStatus
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class UiBannerMessage(
     val text: String,
@@ -22,99 +28,266 @@ data class UiBannerMessage(
 class SrmViewModel(private val store: SrmStore) : ViewModel() {
     val state: StateFlow<SrmState> = store.state
 
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
     private val _messages = MutableSharedFlow<UiBannerMessage>(extraBufferCapacity = 8)
     val messages: SharedFlow<UiBannerMessage> = _messages.asSharedFlow()
 
-    private fun emitResult(result: ActionResult): ActionResult {
-        when (result) {
-            is ActionResult.Success -> _messages.tryEmit(UiBannerMessage(result.message, isError = false))
-            is ActionResult.Error -> _messages.tryEmit(UiBannerMessage(result.message, isError = true))
+    private fun runAction(
+        onSuccess: ((ActionResult.Success) -> Unit)? = null,
+        block: suspend () -> ActionResult
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                when (val result = block()) {
+                    is ActionResult.Success -> {
+                        _messages.tryEmit(UiBannerMessage(result.message, isError = false))
+                        onSuccess?.invoke(result)
+                    }
+                    is ActionResult.Error -> {
+                        _messages.tryEmit(UiBannerMessage(result.message, isError = true))
+                    }
+                }
+            } finally {
+                _isBusy.value = false
+            }
         }
-        return result
     }
 
     fun showMessage(text: String, isError: Boolean = false) {
         _messages.tryEmit(UiBannerMessage(text, isError))
     }
 
-    fun login(email: String, password: String): ActionResult =
-        emitResult(store.login(email, password))
+    fun refresh() {
+        viewModelScope.launch {
+            store.refreshAll()
+        }
+    }
 
-    fun logout() {
-        store.logout()
-        showMessage("Logged out")
+    fun login(email: String, password: String, onSuccess: (String?) -> Unit) {
+        runAction(onSuccess = { onSuccess(it.navigateTo) }) {
+            store.login(email, password)
+        }
+    }
+
+    fun logout(onDone: () -> Unit) {
+        viewModelScope.launch {
+            store.logout()
+            showMessage("Logged out")
+            onDone()
+        }
     }
 
     fun registerPlayer(
-        name: String,
+        fullName: String,
         email: String,
         password: String,
+        username: String,
         ign: String,
-        ffUid: String
-    ): ActionResult = emitResult(store.registerPlayer(name, email, password, ign, ffUid))
+        ffUid: String,
+        mobile: String,
+        gameplayRole: String,
+        bio: String,
+        avatarBytes: ByteArray?,
+        onSuccess: (String?) -> Unit
+    ) {
+        runAction(onSuccess = { onSuccess(it.navigateTo) }) {
+            store.registerPlayer(
+                fullName, email, password, username, ign, ffUid, mobile, gameplayRole, bio, avatarBytes
+            )
+        }
+    }
 
-    fun updateProfile(ign: String, ffUid: String): ActionResult =
-        emitResult(store.updateProfile(ign, ffUid))
+    fun uploadMyAvatar(bytes: ByteArray) {
+        runAction { store.uploadMyAvatar(bytes) }
+    }
 
-    fun leaveTeam(): ActionResult = emitResult(store.leaveTeam())
+    fun updateProfile(
+        username: String,
+        ign: String,
+        ffUid: String,
+        gameplayRole: String,
+        bio: String
+    ) {
+        runAction { store.updateProfile(username, ign, ffUid, gameplayRole, bio) }
+    }
 
-    fun createTeam(name: String, tag: String): ActionResult =
-        emitResult(store.createTeam(name, tag))
+    fun createTeam(name: String, tag: String, description: String, onSuccess: () -> Unit) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.createTeam(name, tag, description)
+        }
+    }
 
-    fun joinTeam(code: String): ActionResult =
-        emitResult(store.joinTeam(code))
+    fun joinTeam(teamId: String, onSuccess: () -> Unit) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.joinTeam(teamId)
+        }
+    }
 
-    fun registerTeamForTournament(tournamentId: String): ActionResult =
-        emitResult(store.registerTeamForTournament(tournamentId))
+    fun leaveTeam() {
+        runAction { store.leaveTeam() }
+    }
 
-    fun updateBanner(
-        id: String,
-        title: String? = null,
-        subtitle: String? = null,
-        ctaLabel: String? = null,
-        image: String? = null
-    ) = store.updateBanner(id, title, subtitle, ctaLabel, image)
+    fun registerForTournament(tournamentId: String, onSuccess: () -> Unit) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.registerForTournament(tournamentId)
+        }
+    }
 
-    fun deleteBanner(id: String) = store.deleteBanner(id)
+    fun submitPlayerResult(
+        matchId: String,
+        placement: String,
+        kills: String,
+        proofBytes: ByteArray?,
+        onSuccess: () -> Unit
+    ) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.submitPlayerResult(matchId, placement, kills, proofBytes)
+        }
+    }
 
-    fun addBanner(): ActionResult = emitResult(store.addBanner())
+    suspend fun fetchMatchRoom(matchId: String): MatchRoomRow? = store.fetchMatchRoom(matchId)
 
-    fun updateTournamentStatus(id: String, status: TournamentStatus) =
-        store.updateTournamentStatus(id, status)
+    suspend fun resolveProofSignedUrl(
+        rawProofRef: String,
+        forceRefresh: Boolean = false
+    ): Result<String> = store.resolveProofSignedUrl(rawProofRef, forceRefresh)
 
-    fun updateTournamentRoom(id: String, roomId: String?, password: String?) =
-        store.updateTournamentRoom(id, roomId, password)
-
-    fun deleteTournament(id: String) = store.deleteTournament(id)
-
+    // --- Admin Actions ---
     fun createTournament(
         name: String,
-        prize: String,
-        fee: String,
-        slots: String,
+        mode: String,
         map: String,
-        date: String
-    ): ActionResult = emitResult(store.createTournament(name, prize, fee, slots, map, date))
+        totalSlots: String,
+        rules: String,
+        startTime: String,
+        bannerUrl: String,
+        onSuccess: () -> Unit
+    ) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.createTournament(name, mode, map, totalSlots, rules, startTime, bannerUrl)
+        }
+    }
 
-    fun deleteTeam(id: String) = store.deleteTeam(id)
+    fun updateTournamentStatus(id: String, status: String) {
+        runAction { store.updateTournamentStatus(id, status) }
+    }
 
-    fun deletePlayer(id: String) = store.deletePlayer(id)
+    fun updateTournamentBanner(id: String, bannerUrl: String) {
+        runAction { store.updateTournamentBanner(id, bannerUrl) }
+    }
+
+    fun deleteTournament(id: String) {
+        runAction { store.deleteTournament(id) }
+    }
+
+    fun updateRegistrationStatus(id: String, status: String) {
+        runAction { store.updateRegistrationStatus(id, status) }
+    }
+
+    fun createMatch(
+        tournamentId: String,
+        matchName: String,
+        map: String,
+        scheduledAt: String,
+        onSuccess: () -> Unit
+    ) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.createMatch(tournamentId, matchName, map, scheduledAt)
+        }
+    }
+
+    fun updateMatchStatus(matchId: String, status: String) {
+        runAction { store.updateMatchStatus(matchId, status) }
+    }
+
+    fun upsertMatchRoom(matchId: String, roomId: String, password: String) {
+        runAction { store.upsertMatchRoom(matchId, roomId, password) }
+    }
 
     fun addResult(
-        tournamentId: String,
-        teamId: String,
+        matchId: String,
+        playerId: String,
         placement: String,
-        kills: String
-    ): ActionResult = emitResult(store.addResult(tournamentId, teamId, placement, kills))
+        kills: String,
+        proofUrl: String,
+        proofBytes: ByteArray? = null,
+        onSuccess: () -> Unit
+    ) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.addResult(matchId, playerId, placement, kills, proofUrl, proofBytes)
+        }
+    }
 
-    fun deleteResult(id: String) = store.deleteResult(id)
+    fun updateResult(
+        resultId: String,
+        placement: String,
+        kills: String,
+        proofUrl: String? = null,
+        proofBytes: ByteArray? = null
+    ) {
+        runAction { store.updateResult(resultId, placement, kills, proofUrl, proofBytes) }
+    }
 
-    fun addAnnouncement(title: String, body: String): ActionResult =
-        emitResult(store.addAnnouncement(title, body))
+    fun verifyResult(resultId: String) {
+        runAction { store.verifyResult(resultId) }
+    }
 
-    fun togglePinAnnouncement(id: String) = store.togglePinAnnouncement(id)
+    fun rejectResult(resultId: String, reason: String) {
+        runAction { store.rejectResult(resultId, reason) }
+    }
 
-    fun deleteAnnouncement(id: String) = store.deleteAnnouncement(id)
+    fun deleteResult(id: String) {
+        runAction { store.deleteResult(id) }
+    }
+
+    fun updatePlayerRole(playerId: String, role: String) {
+        runAction { store.updatePlayerRole(playerId, role) }
+    }
+
+    fun deleteTeam(teamId: String) {
+        runAction { store.deleteTeam(teamId) }
+    }
+
+    fun addAnnouncement(title: String, message: String, onSuccess: () -> Unit) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.addAnnouncement(title, message)
+        }
+    }
+
+    fun toggleAnnouncementPublished(id: String, currentPublished: Boolean) {
+        runAction { store.toggleAnnouncementPublished(id, currentPublished) }
+    }
+
+    fun deleteAnnouncement(id: String) {
+        runAction { store.deleteAnnouncement(id) }
+    }
+
+    fun awardBadge(
+        playerId: String,
+        badgeType: BadgeType,
+        reason: String,
+        periodKey: String = "all_time",
+        onSuccess: () -> Unit = {}
+    ) {
+        runAction(onSuccess = { onSuccess() }) {
+            store.awardBadge(playerId, badgeType, reason, periodKey)
+        }
+    }
+
+    fun revokeBadge(badgeId: String) {
+        runAction { store.revokeBadge(badgeId) }
+    }
+
+    fun saveBadgeRule(rule: BadgeRuleRow) {
+        runAction { store.saveBadgeRule(rule) }
+    }
+
+    fun syncAutomaticBadges(monthToCrown: String? = null) {
+        runAction { store.syncAutomaticBadges(monthToCrown) }
+    }
 
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
